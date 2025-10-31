@@ -1,73 +1,163 @@
-# React + TypeScript + Vite
+# SIGSLA - Sistema Interno de Gestión de Acuerdos de Nivel de Servicio
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+Sistema web para la gestión y monitoreo de acuerdos de nivel de servicio (SLA) de servicios ERP corporativos.
 
-Currently, two official plugins are available:
+## 🚀 Características
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Babel](https://babeljs.io/) (or [oxc](https://oxc.rs) when used in [rolldown-vite](https://vite.dev/guide/rolldown)) for Fast Refresh
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/) for Fast Refresh
+- **Dashboard Ejecutivo**: Métricas en tiempo real de disponibilidad y rendimiento
+- **Gestión de Incidentes**: Registro y seguimiento de incidentes S1 y S2
+- **Monitoreo de SLA**: Cálculo automático de cumplimiento de disponibilidad
+- **Ventanas Críticas**: Definición de horarios críticos de negocio
+- **Reportes**: Generación de reportes de cumplimiento mensual
+- **Control de Acceso**: Roles diferenciados por departamento
 
-## React Compiler
+## 🏗️ Arquitectura
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+- **Frontend**: React 19 + TypeScript + Vite
+- **Backend**: Supabase (PostgreSQL + Auth + RLS)
+- **UI**: Tailwind CSS + Lucide Icons
+- **Charts**: Recharts
+- **Estado**: Zustand
 
-## Expanding the ESLint configuration
+## 📋 Requisitos Previos
 
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
+- Node.js 18+
+- npm o yarn
+- Cuenta de Supabase
 
-```js
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
+## 🛠️ Instalación
 
-      // Remove tseslint.configs.recommended and replace with this
-      tseslint.configs.recommendedTypeChecked,
-      // Alternatively, use this for stricter rules
-      tseslint.configs.strictTypeChecked,
-      // Optionally, add this for stylistic rules
-      tseslint.configs.stylisticTypeChecked,
-
-      // Other configs...
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+1. **Clonar el repositorio**
+```bash
+git clone <repository-url>
+cd sigsla-sistema
 ```
 
-You can also install [eslint-plugin-react-x](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-dom) for React-specific lint rules:
-
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x'
-import reactDom from 'eslint-plugin-react-dom'
-
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-      // Enable lint rules for React
-      reactX.configs['recommended-typescript'],
-      // Enable lint rules for React DOM
-      reactDom.configs.recommended,
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+2. **Instalar dependencias**
+```bash
+npm install
 ```
+
+3. **Configurar variables de entorno**
+```bash
+cp .env.example .env.local
+```
+
+Editar `.env.local` con tus credenciales de Supabase:
+```env
+VITE_SUPABASE_URL=tu_supabase_url
+VITE_SUPABASE_ANON_KEY=tu_supabase_anon_key
+```
+
+4. **Ejecutar el esquema de base de datos**
+
+Ejecuta el script SQL proporcionado en tu instancia de Supabase para crear:
+- Tablas y tipos de datos
+- Funciones de cálculo de SLA
+- Triggers automáticos
+- Políticas RLS (Row Level Security)
+
+5. **Iniciar el servidor de desarrollo**
+```bash
+npm run dev
+```
+
+## 👥 Usuarios y Roles
+
+### Roles Disponibles:
+- **Admin**: Acceso completo al sistema
+- **Gerencia**: Visualización de reportes y métricas ejecutivas
+- **Operaciones**: Gestión de incidentes y monitoreo
+- **Finanzas**: Servicios del departamento de finanzas
+- **Logística**: Servicios del departamento de logística
+
+### Usuario Administrador por Defecto:
+- **Email**: jared.smith.acosta@gmail.com
+- **Contraseña**: Configurar en Supabase Auth
+
+## 📊 Funcionalidades Principales
+
+### Dashboard
+- Métricas de disponibilidad en tiempo real
+- Gráficos de tendencias mensuales
+- Lista de incidentes recientes
+- Acciones rápidas por rol
+
+### Gestión de Servicios
+- Registro de servicios ERP por departamento
+- Configuración de objetivos SLA
+- Estados: Operativo, Degradado, Caído
+
+### Incidentes
+- **S1 (Crítico)**: Servicio completamente inaccesible
+- **S2 (Alto)**: Degradación significativa del servicio
+- Cálculo automático de duración e impacto
+
+### Ventanas Críticas
+- **Semanales**: Horarios recurrentes por día de semana
+- **Especiales**: Fechas específicas (ej: cierre mensual)
+- Cálculo de disponibilidad solo en horarios críticos
+
+### Cálculo de SLA
+```
+Disponibilidad = (Tiempo_Ventana - Tiempo_S1 - 0.5*Tiempo_S2_Prolongado) / Tiempo_Ventana * 100
+```
+
+## 🔧 Desarrollo
+
+### Estructura del Proyecto
+```
+src/
+├── components/          # Componentes reutilizables
+├── contexts/           # Contextos de React (Auth)
+├── pages/              # Páginas principales
+├── services/           # Servicios de API
+├── types/              # Definiciones TypeScript
+└── utils/              # Utilidades
+```
+
+### Scripts Disponibles
+```bash
+npm run dev          # Servidor de desarrollo
+npm run build        # Build de producción
+npm run preview      # Preview del build
+npm run lint         # Linting con ESLint
+```
+
+## 🚀 Despliegue
+
+### Vercel (Recomendado)
+1. Conectar repositorio a Vercel
+2. Configurar variables de entorno
+3. Deploy automático
+
+### Netlify
+1. Build command: `npm run build`
+2. Publish directory: `dist`
+3. Configurar variables de entorno
+
+## 📈 Próximas Funcionalidades
+
+- [ ] Notificaciones por email/SMS
+- [ ] API REST para integraciones
+- [ ] Reportes PDF automatizados
+- [ ] Dashboard móvil
+- [ ] Integración con herramientas de monitoreo
+- [ ] Planes de mejora (PIM)
+- [ ] Sistema de sanciones
+
+## 🤝 Contribución
+
+1. Fork del proyecto
+2. Crear rama feature (`git checkout -b feature/nueva-funcionalidad`)
+3. Commit cambios (`git commit -am 'Agregar nueva funcionalidad'`)
+4. Push a la rama (`git push origin feature/nueva-funcionalidad`)
+5. Crear Pull Request
+
+## 📄 Licencia
+
+Este proyecto es propiedad de Comercializadora Global S.A.
+
+## 📞 Soporte
+
+Para soporte técnico, contactar al equipo de desarrollo interno.
