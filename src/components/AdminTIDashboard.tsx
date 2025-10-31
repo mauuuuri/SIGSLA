@@ -26,7 +26,7 @@ export default function AdminTIDashboard({ user, onLogout }: AdminTIDashboardPro
   const [showModal, setShowModal] = useState(false);
   const [modalType, setModalType] = useState('');
   const [selectedItem, setSelectedItem] = useState<any>(null);
-  const [notification, setNotification] = useState<{type: 'success' | 'error', message: string} | null>(null);
+  const [notification, setNotification] = useState<{type: 'success' | 'error' | 'info', message: string} | null>(null);
 
   useEffect(() => {
     loadData();
@@ -147,7 +147,7 @@ export default function AdminTIDashboard({ user, onLogout }: AdminTIDashboardPro
   };
 
   const handleSendEmail = (email: string) => {
-    alert(`Enviando email a: ${email}`);
+    showNotification('info', `📧 Enviando mensaje a: ${email}`);
   };
 
   const handleSaveModal = async () => {
@@ -225,7 +225,7 @@ export default function AdminTIDashboard({ user, onLogout }: AdminTIDashboardPro
     alert('Abriendo filtros...');
   };
 
-  const showNotification = (type: 'success' | 'error', message: string) => {
+  const showNotification = (type: 'success' | 'error' | 'info', message: string) => {
     setNotification({ type, message });
     setTimeout(() => setNotification(null), 3000);
   };
@@ -481,6 +481,164 @@ export default function AdminTIDashboard({ user, onLogout }: AdminTIDashboardPro
     </div>
   );
 
+  // Incidencias Section
+  const IncidenciasSection = () => (
+    <div className="space-y-6">
+      <div className="flex justify-between items-center">
+        <h1 className="text-3xl font-bold text-gray-800">Gestión de Incidencias</h1>
+        <button className="flex items-center gap-2 bg-gradient-to-r from-red-600 to-orange-600 text-white px-4 py-2 rounded-lg hover:from-red-700 hover:to-orange-700 transition-all shadow-lg">
+          <Plus className="w-5 h-5" />
+          Nuevo Incidente
+        </button>
+      </div>
+
+      <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
+        <table className="w-full">
+          <thead className="bg-gray-50 border-b border-gray-200">
+            <tr>
+              <th className="text-left p-4 text-sm font-semibold text-gray-700">ID</th>
+              <th className="text-left p-4 text-sm font-semibold text-gray-700">Descripción</th>
+              <th className="text-left p-4 text-sm font-semibold text-gray-700">Severidad</th>
+              <th className="text-left p-4 text-sm font-semibold text-gray-700">Estado</th>
+              <th className="text-left p-4 text-sm font-semibold text-gray-700">Servicio</th>
+              <th className="text-left p-4 text-sm font-semibold text-gray-700">Fecha</th>
+            </tr>
+          </thead>
+          <tbody>
+            {incidentes.map(incidente => (
+              <tr key={incidente.id} className="border-b border-gray-100 hover:bg-gray-50 transition-colors">
+                <td className="p-4 font-mono text-sm">{incidente.id}</td>
+                <td className="p-4">{incidente.descripcion}</td>
+                <td className="p-4">
+                  <span className={`px-3 py-1 rounded-full text-sm font-medium ${
+                    incidente.severidad === 's1' ? 'bg-red-100 text-red-700' : 'bg-orange-100 text-orange-700'
+                  }`}>
+                    {incidente.severidad.toUpperCase()}
+                  </span>
+                </td>
+                <td className="p-4">
+                  <span className={`px-3 py-1 rounded-full text-sm font-medium ${
+                    incidente.estado === 'cerrado' ? 'bg-green-100 text-green-700' :
+                    incidente.estado === 'en_progreso' ? 'bg-yellow-100 text-yellow-700' :
+                    'bg-red-100 text-red-700'
+                  }`}>
+                    {incidente.estado}
+                  </span>
+                </td>
+                <td className="p-4 text-gray-600">{incidente.servicio_id}</td>
+                <td className="p-4 text-gray-600 text-sm">{new Date(incidente.creado_en).toLocaleDateString()}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+
+  // Reportes Section
+  const ReportesSection = () => (
+    <div className="space-y-6">
+      <div className="flex justify-between items-center">
+        <h1 className="text-3xl font-bold text-gray-800">Reportes y Análisis</h1>
+        <button className="flex items-center gap-2 bg-gradient-to-r from-purple-600 to-blue-600 text-white px-4 py-2 rounded-lg hover:from-purple-700 hover:to-blue-700 transition-all shadow-lg">
+          <Download className="w-5 h-5" />
+          Exportar Reporte
+        </button>
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+        <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
+          <h3 className="text-lg font-semibold text-gray-800 mb-4">Disponibilidad Mensual</h3>
+          <div className="text-3xl font-bold text-green-600 mb-2">99.2%</div>
+          <p className="text-gray-500 text-sm">Octubre 2024</p>
+        </div>
+        
+        <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
+          <h3 className="text-lg font-semibold text-gray-800 mb-4">Incidentes S1</h3>
+          <div className="text-3xl font-bold text-red-600 mb-2">{incidentes.filter(i => i.severidad === 's1').length}</div>
+          <p className="text-gray-500 text-sm">Este mes</p>
+        </div>
+        
+        <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
+          <h3 className="text-lg font-semibold text-gray-800 mb-4">Tiempo Promedio</h3>
+          <div className="text-3xl font-bold text-blue-600 mb-2">2.4h</div>
+          <p className="text-gray-500 text-sm">Resolución S1</p>
+        </div>
+      </div>
+
+      <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
+        <h3 className="text-lg font-semibold text-gray-800 mb-4">Reportes Disponibles</h3>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <button className="p-4 border border-gray-200 rounded-lg hover:bg-gray-50 text-left transition-colors">
+            <div className="font-medium text-gray-800">Reporte SLA Mensual</div>
+            <div className="text-sm text-gray-500">Cumplimiento de acuerdos por servicio</div>
+          </button>
+          <button className="p-4 border border-gray-200 rounded-lg hover:bg-gray-50 text-left transition-colors">
+            <div className="font-medium text-gray-800">Análisis de Incidentes</div>
+            <div className="text-sm text-gray-500">Tendencias y patrones de incidencias</div>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+
+  // Configuración Section
+  const ConfiguracionSection = () => (
+    <div className="space-y-6">
+      <h1 className="text-3xl font-bold text-gray-800">Configuración del Sistema</h1>
+      
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
+          <h3 className="text-lg font-semibold text-gray-800 mb-4">Configuración General</h3>
+          <div className="space-y-4">
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-2">Nombre de la Organización</label>
+              <input type="text" defaultValue="Comercializadora Global S.A." className="w-full p-3 border border-gray-200 rounded-lg" />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-2">Email de Notificaciones</label>
+              <input type="email" defaultValue="admin@empresa.com" className="w-full p-3 border border-gray-200 rounded-lg" />
+            </div>
+          </div>
+        </div>
+
+        <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
+          <h3 className="text-lg font-semibold text-gray-800 mb-4">Objetivos SLA</h3>
+          <div className="space-y-4">
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-2">Disponibilidad Objetivo (%)</label>
+              <input type="number" defaultValue="99.5" step="0.1" className="w-full p-3 border border-gray-200 rounded-lg" />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-2">Tiempo Máximo S1 (horas)</label>
+              <input type="number" defaultValue="4" className="w-full p-3 border border-gray-200 rounded-lg" />
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
+        <h3 className="text-lg font-semibold text-gray-800 mb-4">Ventanas Críticas</h3>
+        <div className="space-y-3">
+          <div className="flex items-center justify-between p-3 border border-gray-200 rounded-lg">
+            <div>
+              <div className="font-medium">Lunes a Viernes</div>
+              <div className="text-sm text-gray-500">08:00 - 18:00</div>
+            </div>
+            <button className="text-blue-600 hover:text-blue-800">Editar</button>
+          </div>
+          <div className="flex items-center justify-between p-3 border border-gray-200 rounded-lg">
+            <div>
+              <div className="font-medium">Cierre Mensual</div>
+              <div className="text-sm text-gray-500">Último día del mes: 06:00 - 12:00</div>
+            </div>
+            <button className="text-blue-600 hover:text-blue-800">Editar</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+
   if (loading) {
     return (
       <div className="min-h-screen bg-gray-50 flex items-center justify-center">
@@ -581,12 +739,9 @@ export default function AdminTIDashboard({ user, onLogout }: AdminTIDashboardPro
           {activeSection === 'dashboard' && <DashboardSection />}
           {activeSection === 'usuarios' && <UsuariosSection />}
           {activeSection === 'servicios' && <ServiciosSection />}
-          {(activeSection === 'incidencias' || activeSection === 'reportes' || activeSection === 'configuracion') && (
-            <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-8 text-center">
-              <p className="text-gray-500 text-lg">Sección en desarrollo</p>
-              <p className="text-gray-400 text-sm mt-2">Esta funcionalidad estará disponible próximamente</p>
-            </div>
-          )}
+          {activeSection === 'incidencias' && <IncidenciasSection />}
+          {activeSection === 'reportes' && <ReportesSection />}
+          {activeSection === 'configuracion' && <ConfiguracionSection />}
         </div>
       </main>
 
@@ -678,18 +833,33 @@ export default function AdminTIDashboard({ user, onLogout }: AdminTIDashboardPro
 
       {/* Notificación Toast */}
       {notification && (
-        <div className={`fixed top-4 right-4 z-50 p-4 rounded-lg shadow-lg transition-all duration-300 ${
-          notification.type === 'success' 
-            ? 'bg-green-500 text-white' 
-            : 'bg-red-500 text-white'
-        }`}>
-          <div className="flex items-center gap-2">
-            <span className="font-medium">{notification.message}</span>
+        <div className="fixed top-4 right-4 z-50 animate-in slide-in-from-right duration-300">
+          <div className={`flex items-center gap-3 p-4 rounded-xl shadow-xl border-l-4 backdrop-blur-sm ${
+            notification.type === 'success' 
+              ? 'bg-white/95 border-green-500 text-green-800' 
+              : notification.type === 'error'
+              ? 'bg-white/95 border-red-500 text-red-800'
+              : 'bg-white/95 border-blue-500 text-blue-800'
+          }`}>
+            <div className={`w-8 h-8 rounded-full flex items-center justify-center ${
+              notification.type === 'success' 
+                ? 'bg-green-100' 
+                : notification.type === 'error'
+                ? 'bg-red-100'
+                : 'bg-blue-100'
+            }`}>
+              {notification.type === 'success' && <CheckCircle className="w-5 h-5 text-green-600" />}
+              {notification.type === 'error' && <XCircle className="w-5 h-5 text-red-600" />}
+              {notification.type === 'info' && <Bell className="w-5 h-5 text-blue-600" />}
+            </div>
+            <div className="flex-1">
+              <p className="font-medium text-sm">{notification.message}</p>
+            </div>
             <button 
               onClick={() => setNotification(null)}
-              className="ml-2 text-white hover:text-gray-200"
+              className="p-1 hover:bg-gray-100 rounded-full transition-colors"
             >
-              <X className="w-4 h-4" />
+              <X className="w-4 h-4 text-gray-400" />
             </button>
           </div>
         </div>
