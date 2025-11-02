@@ -1,6 +1,11 @@
-import React, { useState } from 'react'
+import React, { useState, useEffect } from 'react'
 import LoginSIGSLA from './components/LoginSIGSLA'
 import AdminTIDashboard from './components/AdminTIDashboard'
+import OperacionesTIDashboard from './components/OperacionesTIDashboard'
+import FinanzasDashboard from './components/FinanzasDashboard'
+import LogisticaDashboard from './components/LogisticaDashboard'
+import GerenciaDashboard from './components/GerenciaDashboard'
+import { supabase } from './utils/supabase'
 
 // Componente de Dashboard simple
 function DashboardPage({ user, onLogout }: { user: string, onLogout: () => void }) {
@@ -60,22 +65,71 @@ function DashboardPage({ user, onLogout }: { user: string, onLogout: () => void 
 // App principal
 export default function App() {
   const [user, setUser] = useState<string | null>(null)
+  const [userRole, setUserRole] = useState<string | null>(null)
+  const [loading, setLoading] = useState(false)
 
-  const handleLogin = (email: string) => {
+  const handleLogin = async (email: string) => {
     setUser(email)
+    setLoading(true)
+    
+    try {
+      // Obtener el rol del usuario desde la base de datos
+      const { data: userData, error } = await supabase
+        .from('usuarios')
+        .select('rol')
+        .eq('email', email)
+        .single()
+      
+      if (userData) {
+        setUserRole(userData.rol)
+      } else {
+        // Si no se encuentra en la BD, asumir rol por email
+        if (email === 'jared.smith.acosta@gmail.com') {
+          setUserRole('admin')
+        } else {
+          setUserRole('operaciones')
+        }
+      }
+    } catch (error) {
+      console.error('Error getting user role:', error)
+      setUserRole('operaciones') // Rol por defecto
+    } finally {
+      setLoading(false)
+    }
   }
 
   const handleLogout = () => {
     setUser(null)
+    setUserRole(null)
   }
 
-  if (user) {
-    // Si el usuario es admin, mostrar el dashboard completo
-    if (user === 'jared.smith.acosta@gmail.com' || user.includes('admin')) {
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-gray-50 flex items-center justify-center">
+        <div className="text-center">
+          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600 mx-auto mb-4"></div>
+          <p className="text-gray-600">Cargando...</p>
+        </div>
+      </div>
+    )
+  }
+
+  if (user && userRole) {
+    // Mostrar dashboard según el rol
+    if (userRole === 'admin') {
       return <AdminTIDashboard user={user} onLogout={handleLogout} />
+    } else if (userRole === 'operaciones') {
+      return <OperacionesTIDashboard user={user} onLogout={handleLogout} />
+    } else if (userRole === 'finanzas') {
+      return <FinanzasDashboard user={user} onLogout={handleLogout} />
+    } else if (userRole === 'logistica') {
+      return <LogisticaDashboard user={user} onLogout={handleLogout} />
+    } else if (userRole === 'gerencia') {
+      return <GerenciaDashboard user={user} onLogout={handleLogout} />
+    } else {
+      // Para otros roles no definidos, mostrar dashboard simple
+      return <DashboardPage user={user} onLogout={handleLogout} />
     }
-    // Para otros usuarios, mostrar dashboard simple
-    return <DashboardPage user={user} onLogout={handleLogout} />
   }
 
   return <LoginSIGSLA onLogin={handleLogin} />

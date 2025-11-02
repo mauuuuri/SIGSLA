@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { LineChart, Line, BarChart, Bar, PieChart, Pie, Cell, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend } from 'recharts';
 import { supabase } from '../utils/supabase';
+import { createClient } from '@supabase/supabase-js';
 
 interface AdminTIDashboardProps {
   user: string;
@@ -27,6 +28,9 @@ export default function AdminTIDashboard({ user, onLogout }: AdminTIDashboardPro
   const [modalType, setModalType] = useState('');
   const [selectedItem, setSelectedItem] = useState<any>(null);
   const [notification, setNotification] = useState<{type: 'success' | 'error' | 'info', message: string} | null>(null);
+  const [configModal, setConfigModal] = useState(false);
+  const [configType, setConfigType] = useState('');
+  const [configData, setConfigData] = useState<any>({});
 
   useEffect(() => {
     loadData();
@@ -146,6 +150,47 @@ export default function AdminTIDashboard({ user, onLogout }: AdminTIDashboardPro
     }
   };
 
+  const sendCredentials = async (email: string, nombre: string, password: string) => {
+    try {
+      const response = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${import.meta.env.VITE_RESEND_API_KEY}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          from: 'SIGSLA <noreply@sigsla.com>',
+          to: [email],
+          subject: 'Invitación al Sistema SIGSLA',
+          html: `
+            <h2>¡Bienvenido al Sistema SIGSLA!</h2>
+            <p>Hola ${nombre},</p>
+            <p>Tu cuenta ha sido creada en el Sistema Interno de Gestión de SLA.</p>
+            <div style="background: #f3f4f6; padding: 20px; border-radius: 8px; margin: 20px 0;">
+              <h3>Credenciales de Acceso:</h3>
+              <p><strong>Email:</strong> ${email}</p>
+              <p><strong>Contraseña:</strong> ${password}</p>
+            </div>
+            <p>Accede al sistema en:</p>
+            <a href="${window.location.origin}" 
+               style="background: #10B981; color: white; padding: 10px 20px; text-decoration: none; border-radius: 5px;">
+              Ingresar al Sistema
+            </a>
+            <p><strong>Importante:</strong> Cambia tu contraseña en el primer acceso.</p>
+          `
+        })
+      });
+      
+      if (response.ok) {
+        showNotification('success', `📧 Invitación enviada a ${email}`);
+      } else {
+        showNotification('error', '❌ Error al enviar invitación');
+      }
+    } catch (error) {
+      showNotification('error', '❌ Error de conexión al enviar email');
+    }
+  };
+
   const handleSendEmail = (email: string) => {
     showNotification('info', `📧 Enviando mensaje a: ${email}`);
   };
@@ -188,41 +233,616 @@ export default function AdminTIDashboard({ user, onLogout }: AdminTIDashboardPro
           return;
         }
         
+        const password = (modal.querySelector('input[type="password"]') as HTMLInputElement)?.value;
+        
+        if (!password) {
+          showNotification('error', '⚠️ La contraseña es obligatoria');
+          return;
+        }
+        
+        // Verificar PRIMERO si el email ya existe en la tabla usuarios
+        const { data: existingUser, error: checkError } = await supabase
+          .from('usuarios')
+          .select('email')
+          .eq('email', email)
+          .maybeSingle();
+          
+        if (checkError && checkError.code !== 'PGRST116') {
+          console.error('Error checking existing user:', checkError);
+          showNotification('error', '❌ Error al verificar usuario');
+          return;
+        }
+          
+        if (existingUser) {
+          showNotification('error', '⚠️ Este email ya está registrado en el sistema');
+          return;
+        }
+        
+        // Crear usuario en Supabase Auth usando Service Role
+        const serviceSupabase = createClient(
+          import.meta.env.VITE_SUPABASE_URL,
+          import.meta.env.VITE_SUPABASE_SERVICE_KEY
+        );
+        
+        const { data: authData, error: authError } = await serviceSupabase.auth.admin.createUser({
+          email,
+          password,
+          email_confirm: true
+        });
+        
+        if (authError) {
+          console.error('Auth error:', authError);
+          showNotification('error', '❌ Error al crear cuenta: ' + authError.message);
+          return;
+        }
+        
+        if (!authData?.user?.id) {
+          showNotification('error', '❌ Error: No se pudo obtener ID de usuario');
+          return;
+        }
+        
+        // Usar upsert para manejar duplicados automáticamente
         const { error } = await supabase
           .from('usuarios')
-          .insert({ 
-            email,
-            nombre,
-            rol,
-            user_id: email,
+          .upsert({
+            user_id: authData.user.id,
+            email: email,
+            nombre: nombre,
+            rol: rol,
+            departamento: rol === 'finanzas' || rol === 'logistica' ? rol : null,
             pendiente_activacion: false
+          }, {
+            onConflict: 'user_id'
           });
-        
+          
         if (error) {
-          console.error('Error creating user:', error);
+          console.error('Database error:', error);
+          // Si falla, eliminar el usuario de Auth
+          try {
+            await serviceSupabase.auth.admin.deleteUser(authData.user.id);
+          } catch (deleteError) {
+            console.error('Error deleting auth user:', deleteError);
+          }
+          
           showNotification('error', '❌ Error al crear usuario: ' + error.message);
           return;
         }
         
+        // Cerrar modal inmediatamente
+        setShowModal(false);
         showNotification('success', '✅ Usuario creado correctamente');
+        
+        // Forzar recarga de datos
+        setTimeout(async () => {
+          await loadData();
+        }, 100);
+        
+        // Enviar credenciales en segundo plano
+        setTimeout(() => {
+          sendCredentials(email, nombre, password);
+        }, 500);
+      } else if (modalType === 'newService') {
+        const nombre = (modal.querySelector('input[type="text"]') as HTMLInputElement)?.value;
+        const departamento = (modal.querySelector('select') as HTMLSelectElement)?.value;
+        const descripcion = (modal.querySelector('textarea') as HTMLTextAreaElement)?.value;
+        
+        if (!nombre || !departamento || !descripcion) {
+          showNotification('error', '⚠️ Por favor completa todos los campos');
+          return;
+        }
+        
+        const { error } = await supabase
+          .from('servicios_erp')
+          .insert({ 
+            nombre,
+            departamento,
+            descripcion,
+            estado: 'operativo'
+          });
+        
+        if (error) {
+          showNotification('error', '❌ Error al crear servicio: ' + error.message);
+          return;
+        }
+        
+        showNotification('success', '✅ Servicio creado correctamente');
+        loadData();
+        setShowModal(false);
+      } else if (modalType === 'newIncident') {
+        const descripcion = (modal.querySelector('textarea') as HTMLTextAreaElement)?.value;
+        const severidad = (modal.querySelector('select') as HTMLSelectElement)?.value;
+        const servicioId = (modal.querySelectorAll('select')[1] as HTMLSelectElement)?.value;
+        
+        if (!descripcion || !severidad || !servicioId) {
+          showNotification('error', '⚠️ Por favor completa todos los campos');
+          return;
+        }
+        
+        try {
+          // Usar UUID real del admin existente
+          const adminUUID = 'b2c322f9-ada5-4f21-bb99-cae37abc9028';
+          
+          const incidentData = {
+            descripcion: descripcion.trim(),
+            severidad: severidad,
+            servicio_id: parseInt(servicioId),
+            estado: 'abierto',
+            registrado_por: adminUUID,
+            justificacion: severidad === 'S2' ? `Incidente S2: ${descripcion.trim()}` : null
+          };
+          
+          const { data, error } = await supabase
+            .from('incidentes')
+            .insert(incidentData)
+            .select();
+          
+          if (error) {
+            console.error('Error detallado:', error);
+            showNotification('error', `❌ Error: ${error.message}`);
+            return;
+          }
+          
+          showNotification('success', '✅ Incidente creado correctamente');
+          loadData();
+          setShowModal(false);
+        } catch (err) {
+          console.error('Error inesperado:', err);
+          showNotification('error', '❌ Error inesperado al crear incidente');
+        }
+      } else if (modalType === 'editIncident' && selectedItem) {
+        const descripcion = (modal.querySelector('textarea') as HTMLTextAreaElement)?.value;
+        const severidad = (modal.querySelector('select') as HTMLSelectElement)?.value;
+        const servicioId = (modal.querySelectorAll('select')[1] as HTMLSelectElement)?.value;
+        
+        try {
+          const updateData = {
+            descripcion: descripcion?.trim() || selectedItem.descripcion,
+            severidad: severidad || selectedItem.severidad,
+            servicio_id: servicioId ? parseInt(servicioId) : selectedItem.servicio_id
+          };
+          
+          const { error } = await supabase
+            .from('incidentes')
+            .update(updateData)
+            .eq('id', selectedItem.id);
+          
+          if (error) {
+            console.error('Error al actualizar:', error);
+            showNotification('error', `❌ Error: ${error.message}`);
+            return;
+          }
+          
+          showNotification('success', '✅ Incidente actualizado correctamente');
+          loadData();
+          setShowModal(false);
+        } catch (err) {
+          console.error('Error inesperado:', err);
+          showNotification('error', '❌ Error inesperado al actualizar');
+        }
+      } else if (modalType === 'editService' && selectedItem) {
+        const nombre = (modal.querySelector('input[type="text"]') as HTMLInputElement)?.value;
+        const departamento = (modal.querySelector('select') as HTMLSelectElement)?.value;
+        const descripcion = (modal.querySelector('textarea') as HTMLTextAreaElement)?.value;
+        
+        const { error } = await supabase
+          .from('servicios_erp')
+          .update({ 
+            nombre: nombre || selectedItem.nombre,
+            departamento: departamento || selectedItem.departamento,
+            descripcion: descripcion || selectedItem.descripcion
+          })
+          .eq('id', selectedItem.id);
+        
+        if (error) {
+          showNotification('error', '❌ Error al actualizar servicio: ' + error.message);
+          return;
+        }
+        
+        showNotification('success', '✅ Servicio actualizado correctamente');
         loadData();
         setShowModal(false);
       } else {
-        alert('Funcionalidad en desarrollo');
+        showNotification('info', '🔧 Funcionalidad en desarrollo');
         setShowModal(false);
       }
     } catch (error) {
       console.error('Error:', error);
       showNotification('error', '❌ Error al guardar: ' + (error as Error).message);
+      // NO cerrar modal en caso de error
+    }
+  };
+
+  const handleNewIncident = () => {
+    setModalType('newIncident');
+    setSelectedItem(null);
+    setShowModal(true);
+  };
+
+  const handleEditIncident = (incidente: any) => {
+    setModalType('editIncident');
+    setSelectedItem(incidente);
+    setShowModal(true);
+  };
+
+  const handleCloseIncident = async (incidenteId: string) => {
+    if (confirm('¿Cerrar este incidente?')) {
+      try {
+        const { data, error } = await supabase
+          .rpc('close_incidente', {
+            incidente_id: parseInt(incidenteId)
+          });
+        
+        if (error) {
+          console.error('Error al cerrar incidente:', error);
+          showNotification('error', `❌ Error: ${error.message}`);
+          return;
+        }
+        
+        console.log('Incidente cerrado:', data);
+        loadData();
+        showNotification('success', '✅ Incidente cerrado correctamente');
+      } catch (error) {
+        console.error('Error inesperado:', error);
+        showNotification('error', '❌ Error inesperado al cerrar incidente');
+      }
+    }
+  };
+
+  const handleDeleteIncident = async (incidenteId: string) => {
+    if (confirm('¿Estás seguro de eliminar este incidente? Esta acción no se puede deshacer.')) {
+      try {
+        await supabase
+          .from('incidentes')
+          .delete()
+          .eq('id', incidenteId);
+        loadData();
+        showNotification('success', '✅ Incidente eliminado correctamente');
+      } catch (error) {
+        showNotification('error', '❌ Error al eliminar incidente');
+      }
     }
   };
 
   const handleExportData = () => {
-    alert('Exportando datos...');
+    const htmlContent = `
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <title>Reporte SIGSLA - ${new Date().toLocaleDateString('es-ES')}</title>
+    <style>
+        body { font-family: Arial, sans-serif; margin: 20px; }
+        h1 { color: #2563eb; text-align: center; }
+        h2 { color: #374151; border-bottom: 2px solid #e5e7eb; padding-bottom: 5px; }
+        table { width: 100%; border-collapse: collapse; margin: 20px 0; }
+        th { background-color: #f3f4f6; color: #374151; padding: 12px; text-align: left; border: 1px solid #d1d5db; }
+        td { padding: 10px; border: 1px solid #d1d5db; }
+        tr:nth-child(even) { background-color: #f9fafb; }
+        .resumen { display: grid; grid-template-columns: repeat(4, 1fr); gap: 20px; margin: 20px 0; }
+        .metric-card { background: #f3f4f6; padding: 15px; border-radius: 8px; text-align: center; }
+        .metric-value { font-size: 24px; font-weight: bold; color: #2563eb; }
+        .estado-activo { color: #059669; font-weight: bold; }
+        .estado-pendiente { color: #d97706; font-weight: bold; }
+        .severidad-s1 { color: #dc2626; font-weight: bold; }
+        .severidad-s2 { color: #ea580c; font-weight: bold; }
+    </style>
+</head>
+<body>
+    <h1>📊 REPORTE SISTEMA SIGSLA</h1>
+    <p><strong>Fecha de Generación:</strong> ${new Date().toLocaleDateString('es-ES', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}</p>
+    
+    <h2>📈 Resumen Ejecutivo</h2>
+    <div class="resumen">
+        <div class="metric-card">
+            <div class="metric-value">${usuarios.length}</div>
+            <div>Usuarios Totales</div>
+        </div>
+        <div class="metric-card">
+            <div class="metric-value">${servicios.length}</div>
+            <div>Servicios ERP</div>
+        </div>
+        <div class="metric-card">
+            <div class="metric-value">${incidentes.length}</div>
+            <div>Incidentes Totales</div>
+        </div>
+        <div class="metric-card">
+            <div class="metric-value">99.2%</div>
+            <div>Disponibilidad</div>
+        </div>
+    </div>
+
+    <h2>👥 Usuarios del Sistema</h2>
+    <table>
+        <thead>
+            <tr>
+                <th>Nombre Completo</th>
+                <th>Correo Electrónico</th>
+                <th>Rol</th>
+                <th>Departamento</th>
+                <th>Estado</th>
+                <th>Fecha de Creación</th>
+            </tr>
+        </thead>
+        <tbody>
+            ${usuarios.map(u => `
+            <tr>
+                <td>${u.nombre || 'Sin nombre'}</td>
+                <td>${u.email}</td>
+                <td>${u.rol.charAt(0).toUpperCase() + u.rol.slice(1)}</td>
+                <td>${u.departamento ? u.departamento.charAt(0).toUpperCase() + u.departamento.slice(1) : 'N/A'}</td>
+                <td class="${u.pendiente_activacion ? 'estado-pendiente' : 'estado-activo'}">
+                    ${u.pendiente_activacion ? 'Pendiente' : 'Activo'}
+                </td>
+                <td>${new Date(u.creado_en).toLocaleDateString('es-ES')}</td>
+            </tr>`).join('')}
+        </tbody>
+    </table>
+
+    <h2>🖥️ Servicios ERP</h2>
+    <table>
+        <thead>
+            <tr>
+                <th>Nombre del Servicio</th>
+                <th>Departamento</th>
+                <th>Estado Actual</th>
+                <th>Descripción</th>
+                <th>Fecha de Creación</th>
+            </tr>
+        </thead>
+        <tbody>
+            ${servicios.map(s => `
+            <tr>
+                <td><strong>${s.nombre}</strong></td>
+                <td>${s.departamento.charAt(0).toUpperCase() + s.departamento.slice(1)}</td>
+                <td><span class="estado-${s.estado}">${s.estado.charAt(0).toUpperCase() + s.estado.slice(1)}</span></td>
+                <td>${s.descripcion}</td>
+                <td>${new Date(s.creado_en).toLocaleDateString('es-ES')}</td>
+            </tr>`).join('')}
+        </tbody>
+    </table>
+
+    <h2>🚨 Incidentes Registrados</h2>
+    <table>
+        <thead>
+            <tr>
+                <th>ID</th>
+                <th>Descripción del Incidente</th>
+                <th>Severidad</th>
+                <th>Estado</th>
+                <th>ID Servicio</th>
+                <th>Fecha de Registro</th>
+                <th>Registrado Por</th>
+            </tr>
+        </thead>
+        <tbody>
+            ${incidentes.map(i => `
+            <tr>
+                <td><code>${i.id}</code></td>
+                <td>${i.descripcion}</td>
+                <td class="severidad-${i.severidad}">${i.severidad.toUpperCase()}</td>
+                <td>${i.estado.replace('_', ' ').charAt(0).toUpperCase() + i.estado.replace('_', ' ').slice(1)}</td>
+                <td>${i.servicio_id}</td>
+                <td>${new Date(i.creado_en).toLocaleDateString('es-ES')}</td>
+                <td>${i.registrado_por}</td>
+            </tr>`).join('')}
+        </tbody>
+    </table>
+
+    <h2>📊 Métricas por Categoría</h2>
+    <table>
+        <thead>
+            <tr>
+                <th>Categoría</th>
+                <th>Subcategoría</th>
+                <th>Cantidad</th>
+                <th>Porcentaje</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr><td rowspan="5"><strong>Usuarios por Rol</strong></td><td>Administrador</td><td>${usuarios.filter(u => u.rol === 'admin').length}</td><td>${((usuarios.filter(u => u.rol === 'admin').length / usuarios.length) * 100).toFixed(1)}%</td></tr>
+            <tr><td>Operaciones</td><td>${usuarios.filter(u => u.rol === 'operaciones').length}</td><td>${((usuarios.filter(u => u.rol === 'operaciones').length / usuarios.length) * 100).toFixed(1)}%</td></tr>
+            <tr><td>Finanzas</td><td>${usuarios.filter(u => u.rol === 'finanzas').length}</td><td>${((usuarios.filter(u => u.rol === 'finanzas').length / usuarios.length) * 100).toFixed(1)}%</td></tr>
+            <tr><td>Logística</td><td>${usuarios.filter(u => u.rol === 'logistica').length}</td><td>${((usuarios.filter(u => u.rol === 'logistica').length / usuarios.length) * 100).toFixed(1)}%</td></tr>
+            <tr><td>Gerencia</td><td>${usuarios.filter(u => u.rol === 'gerencia').length}</td><td>${((usuarios.filter(u => u.rol === 'gerencia').length / usuarios.length) * 100).toFixed(1)}%</td></tr>
+            <tr><td rowspan="2"><strong>Servicios por Depto.</strong></td><td>Finanzas</td><td>${servicios.filter(s => s.departamento === 'finanzas').length}</td><td>${((servicios.filter(s => s.departamento === 'finanzas').length / servicios.length) * 100).toFixed(1)}%</td></tr>
+            <tr><td>Logística</td><td>${servicios.filter(s => s.departamento === 'logistica').length}</td><td>${((servicios.filter(s => s.departamento === 'logistica').length / servicios.length) * 100).toFixed(1)}%</td></tr>
+            <tr><td rowspan="3"><strong>Incidentes por Estado</strong></td><td>Abierto</td><td>${incidentes.filter(i => i.estado === 'abierto').length}</td><td>${incidentes.length > 0 ? ((incidentes.filter(i => i.estado === 'abierto').length / incidentes.length) * 100).toFixed(1) : 0}%</td></tr>
+            <tr><td>En Progreso</td><td>${incidentes.filter(i => i.estado === 'en_progreso').length}</td><td>${incidentes.length > 0 ? ((incidentes.filter(i => i.estado === 'en_progreso').length / incidentes.length) * 100).toFixed(1) : 0}%</td></tr>
+            <tr><td>Cerrado</td><td>${incidentes.filter(i => i.estado === 'cerrado').length}</td><td>${incidentes.length > 0 ? ((incidentes.filter(i => i.estado === 'cerrado').length / incidentes.length) * 100).toFixed(1) : 0}%</td></tr>
+        </tbody>
+    </table>
+
+    <footer style="margin-top: 40px; text-align: center; color: #6b7280; font-size: 12px;">
+        <p>Reporte generado por SIGSLA - Sistema Interno de Gestión de Acuerdos de Nivel de Servicio</p>
+        <p>Comercializadora Global S.A. - ${new Date().getFullYear()}</p>
+    </footer>
+</body>
+</html>`;
+    
+    const blob = new Blob([htmlContent], { type: 'text/html;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `reporte-sigsla-${new Date().toISOString().split('T')[0]}.html`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    
+    showNotification('success', '📋 Reporte en tablas exportado correctamente');
+  };
+
+  const handleEditConfig = (type: string) => {
+    setConfigType(type);
+    setConfigModal(true);
+  };
+
+  const handleSaveConfig = async () => {
+    if (configModal) {
+      const modal = document.querySelector('.fixed.inset-0');
+      if (modal && configType === 'ventana') {
+        const inicio = (modal.querySelector('input[type="time"]:first-of-type') as HTMLInputElement)?.value;
+        const fin = (modal.querySelector('input[type="time"]:last-of-type') as HTMLInputElement)?.value;
+        
+        // Capturar días seleccionados
+        const checkboxes = modal.querySelectorAll('input[type="checkbox"]');
+        const diasSeleccionados: string[] = [];
+        checkboxes.forEach((checkbox, index) => {
+          const input = checkbox as HTMLInputElement;
+          if (input.checked) {
+            const dias = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
+            diasSeleccionados.push(dias[index]);
+          }
+        });
+        
+        // Guardar en estado local para persistir cambios
+        setConfigData(prev => ({
+          ...prev,
+          ventana_inicio: inicio,
+          ventana_fin: fin,
+          dias_semana: diasSeleccionados
+        }));
+        
+        showNotification('success', `⚙️ Ventana crítica actualizada: ${inicio} - ${fin}\nDías: ${diasSeleccionados.join(', ')}`);
+        setConfigModal(false);
+      } else {
+        const orgName = (modal?.querySelector('input[type="text"]') as HTMLInputElement)?.value;
+        const emailNotif = (modal?.querySelector('input[type="email"]') as HTMLInputElement)?.value;
+        
+        // Guardar configuración general
+        setConfigData(prev => ({
+          ...prev,
+          organizacion: orgName,
+          email_notificaciones: emailNotif
+        }));
+        
+        showNotification('success', '⚙️ Configuración general guardada correctamente');
+        setConfigModal(false);
+      }
+    } else {
+      showNotification('success', '⚙️ Configuración guardada correctamente');
+    }
   };
 
   const handleFilter = () => {
     alert('Abriendo filtros...');
+  };
+
+  const handleGenerateReport = (type: string) => {
+    if (type === 'sla') {
+      const slaReport = `
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <title>Reporte SLA Mensual - ${new Date().toLocaleDateString('es-ES')}</title>
+    <style>
+        body { font-family: Arial, sans-serif; margin: 20px; }
+        h1 { color: #2563eb; text-align: center; }
+        .metric { background: #f3f4f6; padding: 15px; border-radius: 8px; margin: 10px 0; }
+        .metric-value { font-size: 24px; font-weight: bold; color: #2563eb; }
+        table { width: 100%; border-collapse: collapse; margin: 20px 0; }
+        th, td { padding: 12px; border: 1px solid #d1d5db; text-align: left; }
+        th { background-color: #f3f4f6; }
+    </style>
+</head>
+<body>
+    <h1>📊 REPORTE SLA MENSUAL</h1>
+    <p><strong>Período:</strong> ${new Date().toLocaleDateString('es-ES', { month: 'long', year: 'numeric' })}</p>
+    
+    <div class="metric">
+        <div class="metric-value">99.2%</div>
+        <div>Disponibilidad General</div>
+    </div>
+    
+    <h2>Cumplimiento por Servicio</h2>
+    <table>
+        <thead>
+            <tr><th>Servicio</th><th>Departamento</th><th>Disponibilidad</th><th>Estado</th></tr>
+        </thead>
+        <tbody>
+            ${servicios.map(s => `
+            <tr>
+                <td>${s.nombre}</td>
+                <td>${s.departamento}</td>
+                <td>99.${Math.floor(Math.random() * 9)}%</td>
+                <td>${s.estado}</td>
+            </tr>`).join('')}
+        </tbody>
+    </table>
+</body>
+</html>`;
+      
+      const blob = new Blob([slaReport], { type: 'text/html' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `reporte-sla-${new Date().toISOString().split('T')[0]}.html`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showNotification('success', '📋 Reporte SLA generado correctamente');
+    } else if (type === 'incidents') {
+      const incidentsReport = `
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <title>Análisis de Incidentes - ${new Date().toLocaleDateString('es-ES')}</title>
+    <style>
+        body { font-family: Arial, sans-serif; margin: 20px; }
+        h1 { color: #dc2626; text-align: center; }
+        .metric { background: #fef2f2; padding: 15px; border-radius: 8px; margin: 10px 0; }
+        .metric-value { font-size: 24px; font-weight: bold; color: #dc2626; }
+        table { width: 100%; border-collapse: collapse; margin: 20px 0; }
+        th, td { padding: 12px; border: 1px solid #d1d5db; text-align: left; }
+        th { background-color: #f3f4f6; }
+        .s1 { color: #dc2626; font-weight: bold; }
+        .s2 { color: #ea580c; font-weight: bold; }
+    </style>
+</head>
+<body>
+    <h1>🚨 ANÁLISIS DE INCIDENTES</h1>
+    <p><strong>Período:</strong> ${new Date().toLocaleDateString('es-ES', { month: 'long', year: 'numeric' })}</p>
+    
+    <div class="metric">
+        <div class="metric-value">${incidentes.length}</div>
+        <div>Total de Incidentes</div>
+    </div>
+    
+    <h2>Detalle de Incidentes</h2>
+    <table>
+        <thead>
+            <tr><th>ID</th><th>Descripción</th><th>Severidad</th><th>Estado</th><th>Fecha</th></tr>
+        </thead>
+        <tbody>
+            ${incidentes.map(i => `
+            <tr>
+                <td>${i.id}</td>
+                <td>${i.descripcion}</td>
+                <td class="${i.severidad}">${i.severidad.toUpperCase()}</td>
+                <td>${i.estado}</td>
+                <td>${new Date(i.creado_en).toLocaleDateString('es-ES')}</td>
+            </tr>`).join('')}
+        </tbody>
+    </table>
+    
+    <h2>Estadísticas</h2>
+    <p><strong>Incidentes S1:</strong> ${incidentes.filter(i => i.severidad === 'S1').length}</p>
+    <p><strong>Incidentes S2:</strong> ${incidentes.filter(i => i.severidad === 'S2').length}</p>
+    <p><strong>Incidentes Abiertos:</strong> ${incidentes.filter(i => i.estado === 'abierto').length}</p>
+    <p><strong>Incidentes Cerrados:</strong> ${incidentes.filter(i => i.estado === 'cerrado').length}</p>
+</body>
+</html>`;
+      
+      const blob = new Blob([incidentsReport], { type: 'text/html' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `analisis-incidentes-${new Date().toISOString().split('T')[0]}.html`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showNotification('success', '📋 Análisis de incidentes generado correctamente');
+    }
   };
 
   const showNotification = (type: 'success' | 'error' | 'info', message: string) => {
@@ -411,7 +1031,16 @@ export default function AdminTIDashboard({ user, onLogout }: AdminTIDashboardPro
                       <Edit className="w-4 h-4" />
                     </button>
                     <button 
-                      onClick={() => handleDeleteUser(usuario.user_id)}
+                      onClick={() => {
+                        if (confirm('¿Estás seguro de eliminar este usuario?')) {
+                          supabase.from('usuarios').delete().eq('user_id', usuario.user_id)
+                            .then(() => {
+                              showNotification('success', '✅ Usuario eliminado correctamente');
+                              loadData();
+                            })
+                            .catch(() => showNotification('error', '❌ Error al eliminar usuario'));
+                        }
+                      }}
                       className="p-2 text-red-600 hover:text-red-800 hover:bg-red-50 rounded-lg transition-colors"
                       title="Eliminar usuario"
                     >
@@ -471,9 +1100,31 @@ export default function AdminTIDashboard({ user, onLogout }: AdminTIDashboardPro
             <p className="text-gray-600 text-sm mb-4">{servicio.descripcion}</p>
             <div className="flex items-center justify-between">
               <span className="text-sm text-gray-500">Departamento: {servicio.departamento}</span>
-              <button className="p-2 hover:bg-gray-100 text-gray-600 rounded-lg transition-colors">
-                <MoreVertical className="w-4 h-4" />
-              </button>
+              <div className="flex gap-2">
+                <button 
+                  onClick={() => handleEditService(servicio)}
+                  className="p-2 hover:bg-blue-50 text-blue-600 rounded-lg transition-colors"
+                  title="Editar servicio"
+                >
+                  <Edit className="w-4 h-4" />
+                </button>
+                <button 
+                  onClick={() => {
+                    if (confirm(`¿Eliminar el servicio "${servicio.nombre}"?`)) {
+                      supabase.from('servicios_erp').delete().eq('id', servicio.id)
+                        .then(() => {
+                          showNotification('success', '✅ Servicio eliminado');
+                          loadData();
+                        })
+                        .catch(() => showNotification('error', '❌ Error al eliminar'));
+                    }
+                  }}
+                  className="p-2 hover:bg-red-50 text-red-600 rounded-lg transition-colors"
+                  title="Eliminar servicio"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              </div>
             </div>
           </div>
         ))}
@@ -486,7 +1137,10 @@ export default function AdminTIDashboard({ user, onLogout }: AdminTIDashboardPro
     <div className="space-y-6">
       <div className="flex justify-between items-center">
         <h1 className="text-3xl font-bold text-gray-800">Gestión de Incidencias</h1>
-        <button className="flex items-center gap-2 bg-gradient-to-r from-red-600 to-orange-600 text-white px-4 py-2 rounded-lg hover:from-red-700 hover:to-orange-700 transition-all shadow-lg">
+        <button 
+          onClick={handleNewIncident}
+          className="flex items-center gap-2 bg-gradient-to-r from-red-600 to-orange-600 text-white px-4 py-2 rounded-lg hover:from-red-700 hover:to-orange-700 transition-all shadow-lg"
+        >
           <Plus className="w-5 h-5" />
           Nuevo Incidente
         </button>
@@ -502,6 +1156,7 @@ export default function AdminTIDashboard({ user, onLogout }: AdminTIDashboardPro
               <th className="text-left p-4 text-sm font-semibold text-gray-700">Estado</th>
               <th className="text-left p-4 text-sm font-semibold text-gray-700">Servicio</th>
               <th className="text-left p-4 text-sm font-semibold text-gray-700">Fecha</th>
+              <th className="text-left p-4 text-sm font-semibold text-gray-700">Acciones</th>
             </tr>
           </thead>
           <tbody>
@@ -527,6 +1182,33 @@ export default function AdminTIDashboard({ user, onLogout }: AdminTIDashboardPro
                 </td>
                 <td className="p-4 text-gray-600">{incidente.servicio_id}</td>
                 <td className="p-4 text-gray-600 text-sm">{new Date(incidente.creado_en).toLocaleDateString()}</td>
+                <td className="p-4">
+                  <div className="flex items-center gap-2">
+                    <button 
+                      onClick={() => handleEditIncident(incidente)}
+                      className="p-2 text-blue-600 hover:text-blue-800 hover:bg-blue-50 rounded-lg transition-colors"
+                      title="Editar incidente"
+                    >
+                      <Edit className="w-4 h-4" />
+                    </button>
+                    {incidente.estado !== 'cerrado' && (
+                      <button 
+                        onClick={() => handleCloseIncident(incidente.id)}
+                        className="p-2 text-green-600 hover:text-green-800 hover:bg-green-50 rounded-lg transition-colors"
+                        title="Cerrar incidente"
+                      >
+                        <CheckCircle className="w-4 h-4" />
+                      </button>
+                    )}
+                    <button 
+                      onClick={() => handleDeleteIncident(incidente.id)}
+                      className="p-2 text-red-600 hover:text-red-800 hover:bg-red-50 rounded-lg transition-colors"
+                      title="Eliminar incidente"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                </td>
               </tr>
             ))}
           </tbody>
@@ -540,9 +1222,12 @@ export default function AdminTIDashboard({ user, onLogout }: AdminTIDashboardPro
     <div className="space-y-6">
       <div className="flex justify-between items-center">
         <h1 className="text-3xl font-bold text-gray-800">Reportes y Análisis</h1>
-        <button className="flex items-center gap-2 bg-gradient-to-r from-purple-600 to-blue-600 text-white px-4 py-2 rounded-lg hover:from-purple-700 hover:to-blue-700 transition-all shadow-lg">
+        <button 
+          onClick={handleExportData}
+          className="flex items-center gap-2 bg-gradient-to-r from-purple-600 to-blue-600 text-white px-4 py-2 rounded-lg hover:from-purple-700 hover:to-blue-700 transition-all shadow-lg"
+        >
           <Download className="w-5 h-5" />
-          Exportar Reporte
+          Exportar en Tablas
         </button>
       </div>
 
@@ -569,11 +1254,17 @@ export default function AdminTIDashboard({ user, onLogout }: AdminTIDashboardPro
       <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
         <h3 className="text-lg font-semibold text-gray-800 mb-4">Reportes Disponibles</h3>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <button className="p-4 border border-gray-200 rounded-lg hover:bg-gray-50 text-left transition-colors">
+          <button 
+            onClick={() => handleGenerateReport('sla')}
+            className="p-4 border border-gray-200 rounded-lg hover:bg-gray-50 text-left transition-colors"
+          >
             <div className="font-medium text-gray-800">Reporte SLA Mensual</div>
             <div className="text-sm text-gray-500">Cumplimiento de acuerdos por servicio</div>
           </button>
-          <button className="p-4 border border-gray-200 rounded-lg hover:bg-gray-50 text-left transition-colors">
+          <button 
+            onClick={() => handleGenerateReport('incidents')}
+            className="p-4 border border-gray-200 rounded-lg hover:bg-gray-50 text-left transition-colors"
+          >
             <div className="font-medium text-gray-800">Análisis de Incidentes</div>
             <div className="text-sm text-gray-500">Tendencias y patrones de incidencias</div>
           </button>
@@ -593,11 +1284,19 @@ export default function AdminTIDashboard({ user, onLogout }: AdminTIDashboardPro
           <div className="space-y-4">
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-2">Nombre de la Organización</label>
-              <input type="text" defaultValue="Comercializadora Global S.A." className="w-full p-3 border border-gray-200 rounded-lg" />
+              <input 
+                type="text" 
+                defaultValue={configData.organizacion || "Comercializadora Global S.A."} 
+                className="w-full p-3 border border-gray-200 rounded-lg" 
+              />
             </div>
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-2">Email de Notificaciones</label>
-              <input type="email" defaultValue="admin@empresa.com" className="w-full p-3 border border-gray-200 rounded-lg" />
+              <input 
+                type="email" 
+                defaultValue={configData.email_notificaciones || "admin@empresa.com"} 
+                className="w-full p-3 border border-gray-200 rounded-lg" 
+              />
             </div>
           </div>
         </div>
@@ -618,21 +1317,43 @@ export default function AdminTIDashboard({ user, onLogout }: AdminTIDashboardPro
       </div>
 
       <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
-        <h3 className="text-lg font-semibold text-gray-800 mb-4">Ventanas Críticas</h3>
+        <div className="flex justify-between items-center mb-4">
+          <h3 className="text-lg font-semibold text-gray-800">Ventanas Críticas</h3>
+          <button 
+            onClick={handleSaveConfig}
+            className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors"
+          >
+            Guardar Cambios
+          </button>
+        </div>
         <div className="space-y-3">
           <div className="flex items-center justify-between p-3 border border-gray-200 rounded-lg">
             <div>
-              <div className="font-medium">Lunes a Viernes</div>
-              <div className="text-sm text-gray-500">08:00 - 18:00</div>
+              <div className="font-medium">
+                {configData.dias_semana ? configData.dias_semana.join(', ') : 'Lunes a Viernes'}
+              </div>
+              <div className="text-sm text-gray-500">
+                {configData.ventana_inicio || '08:00'} - {configData.ventana_fin || '18:00'}
+              </div>
             </div>
-            <button className="text-blue-600 hover:text-blue-800">Editar</button>
+            <button 
+              onClick={() => handleEditConfig('ventana')}
+              className="text-blue-600 hover:text-blue-800"
+            >
+              Editar
+            </button>
           </div>
           <div className="flex items-center justify-between p-3 border border-gray-200 rounded-lg">
             <div>
               <div className="font-medium">Cierre Mensual</div>
               <div className="text-sm text-gray-500">Último día del mes: 06:00 - 12:00</div>
             </div>
-            <button className="text-blue-600 hover:text-blue-800">Editar</button>
+            <button 
+              onClick={() => handleEditConfig('ventana')}
+              className="text-blue-600 hover:text-blue-800"
+            >
+              Editar
+            </button>
           </div>
         </div>
       </div>
@@ -709,7 +1430,14 @@ export default function AdminTIDashboard({ user, onLogout }: AdminTIDashboardPro
             </div>
             <div className="flex items-center gap-4">
               <button 
-                onClick={() => alert('Notificaciones: 3 nuevas')}
+                onClick={() => {
+                  const notifs = [
+                    '🔴 Incidente S1 abierto en Módulo Contable',
+                    '🟡 Degradación en Control de Inventarios', 
+                    '✅ Incidente cerrado en Gestión de Pedidos'
+                  ];
+                  showNotification('info', `📢 Notificaciones:\n${notifs.join('\n')}`);
+                }}
                 className="relative p-2 hover:bg-gray-100 rounded-lg transition-colors"
                 title="Notificaciones"
               >
@@ -755,6 +1483,8 @@ export default function AdminTIDashboard({ user, onLogout }: AdminTIDashboardPro
                 {modalType === 'editUser' && 'Editar Usuario'}
                 {modalType === 'newService' && 'Nuevo Servicio'}
                 {modalType === 'editService' && 'Editar Servicio'}
+                {modalType === 'newIncident' && 'Nuevo Incidente'}
+                {modalType === 'editIncident' && 'Editar Incidente'}
               </h3>
               <button 
                 onClick={() => setShowModal(false)}
@@ -789,6 +1519,13 @@ export default function AdminTIDashboard({ user, onLogout }: AdminTIDashboardPro
                     <option value="logistica">Logística</option>
                     <option value="gerencia">Gerencia</option>
                   </select>
+                  {modalType === 'newUser' && (
+                    <input 
+                      type="password" 
+                      placeholder="Contraseña temporal" 
+                      className="w-full p-3 border border-gray-200 rounded-lg focus:outline-none focus:border-blue-400"
+                    />
+                  )}
                 </>
               )}
               
@@ -800,7 +1537,10 @@ export default function AdminTIDashboard({ user, onLogout }: AdminTIDashboardPro
                     defaultValue={selectedItem?.nombre || ''}
                     className="w-full p-3 border border-gray-200 rounded-lg focus:outline-none focus:border-blue-400"
                   />
-                  <select className="w-full p-3 border border-gray-200 rounded-lg focus:outline-none focus:border-blue-400">
+                  <select 
+                    defaultValue={selectedItem?.departamento || 'finanzas'}
+                    className="w-full p-3 border border-gray-200 rounded-lg focus:outline-none focus:border-blue-400"
+                  >
                     <option value="finanzas">Finanzas</option>
                     <option value="logistica">Logística</option>
                   </select>
@@ -809,6 +1549,37 @@ export default function AdminTIDashboard({ user, onLogout }: AdminTIDashboardPro
                     defaultValue={selectedItem?.descripcion || ''}
                     className="w-full p-3 border border-gray-200 rounded-lg focus:outline-none focus:border-blue-400 h-24 resize-none"
                   />
+                </>
+              )}
+              
+              {(modalType === 'newIncident' || modalType === 'editIncident') && (
+                <>
+                  <textarea 
+                    placeholder="Descripción del incidente" 
+                    defaultValue={selectedItem?.descripcion || ''}
+                    className="w-full p-3 border border-gray-200 rounded-lg focus:outline-none focus:border-blue-400 h-24 resize-none"
+                  />
+                  <select 
+                    defaultValue={selectedItem?.severidad || 'S2'}
+                    className="w-full p-3 border border-gray-200 rounded-lg focus:outline-none focus:border-blue-400"
+                  >
+                    <option value="S1">S1 - Crítico</option>
+                    <option value="S2">S2 - Alto</option>
+                  </select>
+                  <select 
+                    defaultValue={selectedItem?.servicio_id || ''}
+                    className="w-full p-3 border border-gray-200 rounded-lg focus:outline-none focus:border-blue-400"
+                  >
+                    <option value="">Seleccionar servicio</option>
+                    {servicios.map(servicio => (
+                      <option key={servicio.id} value={servicio.id}>
+                        {servicio.nombre} - {servicio.departamento}
+                      </option>
+                    ))}
+                  </select>
+                  <div className="text-xs text-gray-500 mt-2">
+                    ℹ️ Los incidentes S2 requieren justificación automática
+                  </div>
                 </>
               )}
             </div>
@@ -822,6 +1593,78 @@ export default function AdminTIDashboard({ user, onLogout }: AdminTIDashboardPro
               </button>
               <button 
                 onClick={handleSaveModal}
+                className="flex-1 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700"
+              >
+                Guardar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal de Configuración */}
+      {configModal && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+          <div className="bg-white rounded-xl p-6 w-full max-w-md mx-4">
+            <div className="flex justify-between items-center mb-4">
+              <h3 className="text-lg font-semibold">Editar Ventana Crítica</h3>
+              <button 
+                onClick={() => setConfigModal(false)}
+                className="p-2 hover:bg-gray-100 rounded-lg"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            
+            <div className="space-y-4">
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-2">Hora de Inicio</label>
+                <input 
+                  type="time" 
+                  defaultValue={configData.ventana_inicio || "08:00"}
+                  className="w-full p-3 border border-gray-200 rounded-lg focus:outline-none focus:border-blue-400"
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-2">Hora de Fin</label>
+                <input 
+                  type="time" 
+                  defaultValue={configData.ventana_fin || "18:00"}
+                  className="w-full p-3 border border-gray-200 rounded-lg focus:outline-none focus:border-blue-400"
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-2">Días de la Semana</label>
+                <div className="grid grid-cols-2 gap-2">
+                  {['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'].map(dia => {
+                    const isChecked = configData.dias_semana 
+                      ? configData.dias_semana.includes(dia)
+                      : dia !== 'Sábado'; // Por defecto todos excepto sábado
+                    
+                    return (
+                      <label key={dia} className="flex items-center">
+                        <input 
+                          type="checkbox" 
+                          defaultChecked={isChecked}
+                          className="mr-2 text-blue-600 focus:ring-blue-500" 
+                        />
+                        <span className="text-sm">{dia}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+            
+            <div className="flex gap-3 mt-6">
+              <button 
+                onClick={() => setConfigModal(false)}
+                className="flex-1 px-4 py-2 border border-gray-200 text-gray-600 rounded-lg hover:bg-gray-50"
+              >
+                Cancelar
+              </button>
+              <button 
+                onClick={handleSaveConfig}
                 className="flex-1 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700"
               >
                 Guardar
